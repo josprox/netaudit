@@ -1,4 +1,5 @@
 *.exe
+*.exe~
 report.html
 audit.json
 known_devices.json
