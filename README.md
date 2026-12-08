@@ -4,6 +4,8 @@
 
 Incluye **interfaz gráfica moderna (GUI)** al abrirse normalmente y **modo CLI / JSON** diseñado para scripts y asistentes de IA.
 
+![Vista previa de NetAudit GUI](img/ejemplo.png)
+
 ---
 
 ## ✨ Características
