@@ -338,3 +338,41 @@ func printNetworkAudit(n NetworkAudit, runSpeed bool) {
 		fmt.Println()
 	}
 }
+
+func applyWindowsDNS(ifaceName string, mode string, servers []string) error {
+	if ifaceName == "" {
+		ifaceName = "Wi-Fi"
+	}
+	var cmds []string
+	if mode == "auto" || len(servers) == 0 {
+		cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 set dnsservers name="%s" source=dhcp`, ifaceName))
+	} else {
+		for _, s := range servers {
+			ip := net.ParseIP(strings.TrimSpace(s))
+			if ip == nil || ip.To4() == nil {
+				return fmt.Errorf("IP DNS inválida: %s", s)
+			}
+		}
+		primary := strings.TrimSpace(servers[0])
+		cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 set dnsservers name="%s" static %s primary`, ifaceName, primary))
+		if len(servers) > 1 {
+			secondary := strings.TrimSpace(servers[1])
+			cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 add dnsservers name="%s" %s index=2`, ifaceName, secondary))
+		}
+	}
+	cmds = append(cmds, "ipconfig /flushdns")
+	joined := strings.Join(cmds, " && ")
+
+	// Intentar directo (si ya tiene permisos de administrador)
+	if _, err := runCmd("cmd", "/c", joined); err == nil {
+		return nil
+	}
+	// Si requiere elevación UAC, solicitarla con Start-Process -Verb RunAs
+	psArg := strings.ReplaceAll(joined, "'", "''")
+	psCmd := fmt.Sprintf("Start-Process cmd -ArgumentList '/c %s' -Verb RunAs -Wait -WindowStyle Hidden", psArg)
+	out, err := runCmd("powershell", "-NoProfile", "-Command", psCmd)
+	if err != nil {
+		return fmt.Errorf("no se pudo aplicar DNS (¿se canceló UAC?): %v %s", err, strings.TrimSpace(out))
+	}
+	return nil
+}

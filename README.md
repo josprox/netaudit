@@ -58,6 +58,10 @@ Se abrirá una ventana de aplicación con el dashboard interactivo donde puedes:
 # Guardar dispositivos actuales como conocidos
 .\netaudit.exe -save
 
+# Cambiar DNS del adaptador Wi-Fi en Windows (requiere aceptar UAC si no eres admin)
+.\netaudit.exe -set-dns 8.8.8.8,1.1.1.1
+.\netaudit.exe -set-dns auto
+
 # Exportar reporte HTML o JSON a archivo
 .\netaudit.exe -cli -html report.html -json-file audit.json
 ```

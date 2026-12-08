@@ -293,6 +293,13 @@
     <div class="card" style="margin-bottom:16px;">
       <h2>🧠 Diagnóstico y Plan de Acción</h2>
       <ul class="recs" id="recsList"><li class="muted">Aún no hay resultados.</li></ul>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <span class="muted" style="margin-right:6px;">Cambiar DNS en este PC (Windows):</span>
+        <button class="primary" id="btnBestDNS" onclick="applyBestDNS()" disabled>⚡ Aplicar DNS más rápido</button>
+        <button onclick="applyDNS('static', ['8.8.8.8','1.1.1.1'])">Google + Cloudflare (8.8.8.8 / 1.1.1.1)</button>
+        <button onclick="applyDNS('static', ['9.9.9.9','8.8.8.8'])">Quad9 + Google (9.9.9.9 / 8.8.8.8)</button>
+        <button onclick="applyDNS('auto', [])">🔄 Automático (DHCP)</button>
+      </div>
     </div>
 
     <div class="card" style="margin-bottom:16px;">
@@ -345,6 +352,7 @@
         renderReport(data);
         document.getElementById('btnSave').disabled = false;
         document.getElementById('btnExport').disabled = false;
+        document.getElementById('btnBestDNS').disabled = false;
       } catch (e) {
         alert('Error al ejecutar auditoría: ' + e.message);
       } finally {
@@ -477,6 +485,32 @@
       if (res.ok) {
         alert('Dispositivos guardados en known_devices.json. En futuras auditorías se marcarán intrusos nuevos.');
         runAudit(false);
+      }
+    }
+
+    async function applyBestDNS() {
+      const best = lastReport?.network?.best_public_dns || '8.8.8.8';
+      const sec = best === '8.8.8.8' ? '1.1.1.1' : '8.8.8.8';
+      await applyDNS('static', [best, sec]);
+    }
+
+    async function applyDNS(mode, servers) {
+      const statusBar = document.getElementById('statusBar');
+      const statusText = document.getElementById('statusText');
+      statusBar.classList.add('active');
+      statusText.textContent = 'Actualizando DNS en Windows y limpiando caché (acepta el permiso UAC si aparece)...';
+      try {
+        const res = await fetch('/api/dns/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, servers })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        await runAudit(false);
+      } catch (e) {
+        alert('No se pudo cambiar el DNS: ' + e.message);
+      } finally {
+        statusBar.classList.remove('active');
       }
     }
 

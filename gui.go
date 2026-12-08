@@ -18,6 +18,7 @@ import (
 var uiFS embed.FS
 
 func startGUI(port int, knownPath string) {
+	hideConsole()
 	var mu sync.Mutex
 	var latest *FullReport
 
@@ -94,6 +95,30 @@ func startGUI(port int, knownPath string) {
 		d.Label = body.Label
 		store.Devices[body.MAC] = d
 		_ = saveKnownStore(knownPath, store)
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("/api/dns/apply", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+
+		var body struct {
+			Mode    string   `json:"mode"`
+			Servers []string `json:"servers"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _, ifaceName, _ := getNetworkTopology()
+		if err := applyWindowsDNS(ifaceName, body.Mode, body.Servers); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 

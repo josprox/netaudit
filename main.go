@@ -21,10 +21,30 @@ func main() {
 	knownFile := flag.String("known", "known_devices.json", "Archivo JSON de dispositivos conocidos")
 	jsonOut := flag.String("json-file", "", "Guardar reporte completo en archivo JSON (ej. -json-file audit.json)")
 	htmlOut := flag.String("html", "", "Guardar reporte visual en HTML (ej. -html report.html)")
+	setDNS := flag.String("set-dns", "", "Cambiar DNS de Wi-Fi en Windows (ej. '8.8.8.8,1.1.1.1' o 'auto')")
 	port := flag.Int("port", 0, "Puerto local para la GUI (0 = automático)")
 	flag.Parse()
 
 	knownPath := resolvePath(*knownFile)
+
+	if *setDNS != "" {
+		_, _, ifaceName, _ := getNetworkTopology()
+		var err error
+		if strings.EqualFold(strings.TrimSpace(*setDNS), "auto") {
+			err = applyWindowsDNS(ifaceName, "auto", nil)
+		} else {
+			parts := strings.Split(*setDNS, ",")
+			err = applyWindowsDNS(ifaceName, "static", parts)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[!] Error aplicando DNS: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("[OK] DNS actualizados en '%s' (%s) y caché limpiada.\n", ifaceName, *setDNS)
+		if !*cliMode && !*jsonStdout {
+			return
+		}
+	}
 
 	// Si no se especificaron flags de consola/exportación, abrir GUI visual por defecto
 	useCLI := *cliMode || *jsonStdout || *saveKnown || *jsonOut != "" || *htmlOut != ""
