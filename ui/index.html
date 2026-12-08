@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetAudit — Auditoría Completa de Red</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1e293b;
+      --border: #1f2937;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 45%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.65rem;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all .15s ease;
+      font-size: 0.9rem;
+    }
+    button:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--accent); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border-color: transparent;
+    }
+    button.success {
+      background: rgba(34, 197, 94, 0.16);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+    .status-bar {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 12px 16px;
+      border-radius: 12px;
+      margin-bottom: 20px;
+      font-size: 0.92rem;
+    }
+    .status-bar.active { display: flex; }
+    .spinner {
+      width: 18px; height: 18px;
+      border: 2.5px solid rgba(56, 189, 248, 0.3);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .grid-top {
+      display: grid;
+      grid-template-columns: 280px 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 920px) { .grid-top { grid-template-columns: 1fr; } }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .score-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    .ring { position: relative; width: 132px; height: 132px; }
+    .ring svg { transform: rotate(-90deg); width: 132px; height: 132px; }
+    .ring .val {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      font-size: 2rem; font-weight: 800;
+    }
+    .ring .val span { font-size: 0.75rem; color: var(--muted); font-weight: 500; }
+
+    .big-stat { font-size: 1.45rem; font-weight: 700; margin: 4px 0 8px; }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .b-ok { background: rgba(34,197,94,0.18); color: #4ade80; }
+    .b-warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
+    .b-bad { background: rgba(239,68,68,0.18); color: #f87171; }
+    .muted { color: var(--muted); font-size: 0.9rem; line-height: 1.45; }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .kv {
+      background: var(--card-2);
+      padding: 10px 12px;
+      border-radius: 10px;
+    }
+    .kv .k { font-size: 0.78rem; color: var(--muted); }
+    .kv .v { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
+
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 0.86rem;
+    }
+    .bar-label { width: 64px; color: var(--muted); }
+    .bar-track {
+      flex: 1;
+      height: 10px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width .4s ease; }
+    .bar-val { width: 65px; text-align: right; font-variant-numeric: tabular-nums; }
+
+    ul.recs { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    ul.recs li {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--card-2);
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    code { background: #0f172a; padding: 2px 6px; border-radius: 6px; font-size: 0.84rem; }
+    input.label-input {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 8px;
+      border-radius: 6px;
+      width: 140px;
+      font-size: 0.84rem;
+    }
+    .history-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .chip {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>📡 NetAudit <span style="font-size:0.8rem;color:var(--accent);font-weight:600;">Open Source</span></h1>
+        <p id="subtitle">Auditoría de Wi-Fi, Canales, DNS, Streaming, Gaming e Intrusos</p>
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnFull" onclick="runAudit(true)">▶ Auditoría Completa</button>
+        <button id="btnFast" onclick="runAudit(false)">⚡ Auditoría Rápida (sin velocidad)</button>
+        <button class="success" id="btnSave" onclick="saveKnownDevices()" disabled>🛡 Guardar Conocidos</button>
+        <button id="btnExport" onclick="exportJSON()" disabled>⬇ JSON</button>
+      </div>
+    </header>
+
+    <div class="status-bar" id="statusBar">
+      <div class="spinner"></div>
+      <span id="statusText">Ejecutando auditoría de red...</span>
+    </div>
+
+    <div class="grid-top">
+      <div class="card score-wrap">
+        <h2>Salud de Red</h2>
+        <div class="ring">
+          <svg viewBox="0 0 132 132">
+            <circle cx="66" cy="66" r="56" fill="none" stroke="#1e293b" stroke-width="11"/>
+            <circle id="scoreArc" cx="66" cy="66" r="56" fill="none" stroke="#38bdf8" stroke-width="11"
+              stroke-linecap="round" stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
+          </svg>
+          <div class="val"><span id="scoreNum" style="font-size:2rem;color:var(--text);font-weight:800">--</span><span>/ 100</span></div>
+        </div>
+        <div class="muted" id="timestampTxt" style="margin-top:8px;">Esperando ejecución...</div>
+      </div>
+
+      <div class="card">
+        <h2>🎬 Calidad de Streaming</h2>
+        <span class="badge b-ok" id="streamBadge">--</span>
+        <div class="big-stat" id="streamQuality">--</div>
+        <div class="muted" id="streamSummary">Ejecuta una auditoría para analizar capacidad 1080p / 4K UHD.</div>
+      </div>
+
+      <div class="card">
+        <h2>🎮 Experiencia Gaming</h2>
+        <span class="badge b-ok" id="gameBadge">--</span>
+        <div class="big-stat" id="gameRating">--</div>
+        <div class="muted" id="gameSummary">Analiza ping, jitter, pérdida de paquetes y bufferbloat bajo carga.</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>📶 Wi-Fi, Velocidad y Latencia</h2>
+        <div class="kv-grid">
+          <div class="kv"><div class="k">Red / Canal actual</div><div class="v" id="wifiMain">--</div></div>
+          <div class="kv"><div class="k">Enlace / Señal</div><div class="v" id="wifiLink">--</div></div>
+          <div class="kv"><div class="k">Descarga / Subida</div><div class="v" id="speedMain">--</div></div>
+          <div class="kv"><div class="k">Ping Router / Internet</div><div class="v" id="pingMain">--</div></div>
+          <div class="kv"><div class="k">Bufferbloat (carga)</div><div class="v" id="bloatMain">--</div></div>
+          <div class="kv"><div class="k">DNS más rápido</div><div class="v" id="dnsMain">--</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📊 Congestión de Canales Wi-Fi</h2>
+        <div class="muted" id="chanRec" style="margin-bottom:10px;">Mejor canal recomendado: --</div>
+        <div style="font-size:0.8rem;color:var(--muted);margin-bottom:4px;">Banda 2.4 GHz</div>
+        <div id="bars24"></div>
+        <div style="font-size:0.8rem;color:var(--muted);margin:10px 0 4px;">Banda 5 GHz</div>
+        <div id="bars5"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2>🧠 Diagnóstico y Plan de Acción</h2>
+      <ul class="recs" id="recsList"><li class="muted">Aún no hay resultados.</li></ul>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2>🖥 Dispositivos Conectados e Intrusos (<span id="devCount">0</span>)</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>IP</th><th>MAC</th><th>Fabricante / Host</th><th>Servicios LAN</th><th>Etiqueta</th><th>Estado</th></tr>
+          </thead>
+          <tbody id="devTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🕒 Historial de Pruebas en esta Sesión</h2>
+      <div class="history-chips" id="historyChips"><span class="muted">Ejecuta varias veces para comparar mejoras tras cambiar canales o DNS.</span></div>
+    </div>
+  </div>
+
+  <script>
+    let lastReport = null;
+    const history = [];
+
+    function badgeClass(status) {
+      const s = (status || '').toLowerCase();
+      if (s.includes('optimo') || s.includes('competitivo') || s.includes('bueno') || s === 'ok') return 'b-ok';
+      if (s.includes('aceptable') || s.includes('regular') || s === 'mejora') return 'b-warn';
+      return 'b-bad';
+    }
+
+    async function runAudit(withSpeed) {
+      const btnFull = document.getElementById('btnFull');
+      const btnFast = document.getElementById('btnFast');
+      const statusBar = document.getElementById('statusBar');
+      const statusText = document.getElementById('statusText');
+
+      btnFull.disabled = true;
+      btnFast.disabled = true;
+      statusBar.classList.add('active');
+      statusText.textContent = withSpeed
+        ? 'Analizando Wi-Fi, canales, DNS, latencia, velocidad (20 MB) y dispositivos...'
+        : 'Analizando Wi-Fi, canales, DNS, latencia y dispositivos...';
+
+      try {
+        const res = await fetch('/api/audit?speed=' + withSpeed, { method: 'POST' });
+        if (!res.ok) throw new Error('Error HTTP ' + res.status);
+        const data = await res.json();
+        lastReport = data;
+        renderReport(data);
+        document.getElementById('btnSave').disabled = false;
+        document.getElementById('btnExport').disabled = false;
+      } catch (e) {
+        alert('Error al ejecutar auditoría: ' + e.message);
+      } finally {
+        btnFull.disabled = false;
+        btnFast.disabled = false;
+        statusBar.classList.remove('active');
+      }
+    }
+
+    function renderReport(r) {
+      // Score ring
+      const score = r.health_score || 0;
+      const circ = 351.86;
+      const arc = document.getElementById('scoreArc');
+      arc.style.strokeDashoffset = circ - (circ * score / 100);
+      arc.style.stroke = score >= 85 ? '#22c55e' : (score >= 65 ? '#f59e0b' : '#ef4444');
+      document.getElementById('scoreNum').textContent = score;
+      document.getElementById('timestampTxt').textContent = r.timestamp;
+
+      // Streaming & Gaming
+      const sb = document.getElementById('streamBadge');
+      sb.className = 'badge ' + badgeClass(r.streaming.status);
+      sb.textContent = r.streaming.status;
+      document.getElementById('streamQuality').textContent = r.streaming.max_quality;
+      document.getElementById('streamSummary').textContent = r.streaming.summary;
+
+      const gb = document.getElementById('gameBadge');
+      gb.className = 'badge ' + badgeClass(r.gaming.rating);
+      gb.textContent = r.gaming.rating;
+      document.getElementById('gameRating').textContent = r.gaming.rating;
+      document.getElementById('gameSummary').textContent = r.gaming.summary;
+
+      // KV stats
+      const w = r.wifi.interface;
+      document.getElementById('wifiMain').textContent = `${w.ssid || '-'} (Ch ${w.channel})`;
+      document.getElementById('wifiLink').textContent = `${w.rx_mbps} Mbps · ${w.signal_pct}%`;
+      document.getElementById('speedMain').textContent = r.network.download_mbps > 0
+        ? `↓ ${r.network.download_mbps.toFixed(1)} / ↑ ${r.network.upload_mbps.toFixed(1)} Mbps`
+        : 'Omitido';
+      document.getElementById('pingMain').textContent =
+        `${r.network.router_ping.avg_ms.toFixed(1)} ms / ${r.network.internet_ping.avg_ms.toFixed(1)} ms`;
+      document.getElementById('bloatMain').textContent = r.network.download_mbps > 0
+        ? `+${r.network.bufferbloat_delta_ms.toFixed(1)} ms`
+        : 'N/A';
+      document.getElementById('dnsMain').textContent = r.network.best_public_dns || '-';
+
+      // Channels
+      document.getElementById('chanRec').innerHTML =
+        `Recomendado — <b>2.4 GHz:</b> Canal ${r.wifi.best_channel_24ghz} | <b>5 GHz:</b> Canal ${r.wifi.best_channel_5ghz}`;
+      renderBars('bars24', r.wifi.scores_24ghz || [], r.wifi.best_channel_24ghz);
+      renderBars('bars5', r.wifi.scores_5ghz || [], r.wifi.best_channel_5ghz);
+
+      // Recommendations
+      const recsList = document.getElementById('recsList');
+      recsList.innerHTML = '';
+      (r.recommendations || []).forEach(rec => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span class="badge ${badgeClass(rec.severity)}" style="margin:0">${rec.severity}</span><span>${rec.message}</span>`;
+        recsList.appendChild(li);
+      });
+
+      // Devices
+      const devs = r.devices.devices || [];
+      document.getElementById('devCount').textContent = devs.length;
+      const tb = document.getElementById('devTable');
+      tb.innerHTML = '';
+      devs.forEach(d => {
+        const tr = document.createElement('tr');
+        const state = d.is_new
+          ? `<span class="badge b-bad" style="margin:0">NUEVO / REVISAR</span>`
+          : (r.devices.has_known_file ? `<span class="badge b-ok" style="margin:0">Conocido</span>` : `<span class="muted">Sin lista</span>`);
+        const name = d.hostname || d.vendor || 'Desconocido';
+        const svc = (d.services && d.services.length) ? d.services.join(', ') : '-';
+        tr.innerHTML = `
+          <td>${d.ip}</td>
+          <td><code>${d.mac}</code></td>
+          <td>${name}</td>
+          <td>${svc}</td>
+          <td><input class="label-input" data-mac="${d.mac}" value="${d.label || ''}" placeholder="Ej. TV Sala" onchange="updateLabel('${d.mac}', this.value)"/></td>
+          <td>${state}</td>`;
+        tb.appendChild(tr);
+      });
+
+      // History
+      history.unshift({
+        time: r.timestamp.split(' ')[1] || r.timestamp,
+        score: score,
+        ch: w.channel,
+        dl: r.network.download_mbps.toFixed(0),
+        ping: r.network.internet_ping.avg_ms.toFixed(1)
+      });
+      const hc = document.getElementById('historyChips');
+      hc.innerHTML = history.slice(0, 8).map(h =>
+        `<span class="chip">${h.time} · Salud <b>${h.score}/100</b> · Ch ${h.ch} · ${h.dl > 0 ? h.dl + ' Mbps' : 'Rápida'} · ${h.ping} ms</span>`
+      ).join('');
+    }
+
+    function renderBars(containerId, scores, bestCh) {
+      const el = document.getElementById(containerId);
+      const maxVal = Math.max(20, ...scores.map(s => s.congestion_score));
+      el.innerHTML = scores.map(s => {
+        const pct = Math.min(100, Math.round((s.congestion_score / maxVal) * 100));
+        const color = s.channel === bestCh ? '#22c55e' : (pct > 65 ? '#ef4444' : '#38bdf8');
+        return `<div class="bar-row">
+          <div class="bar-label">Ch ${s.channel}${s.channel === bestCh ? ' ★' : ''}</div>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, pct)}%;background:${color}"></div></div>
+          <div class="bar-val">${s.congestion_score.toFixed(0)} pts</div>
+        </div>`;
+      }).join('');
+    }
+
+    async function updateLabel(mac, label) {
+      await fetch('/api/devices/label', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mac, label })
+      });
+    }
+
+    async function saveKnownDevices() {
+      const labels = {};
+      document.querySelectorAll('input.label-input').forEach(inp => {
+        if (inp.value.trim()) labels[inp.dataset.mac] = inp.value.trim();
+      });
+      const res = await fetch('/api/devices/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ labels })
+      });
+      if (res.ok) {
+        alert('Dispositivos guardados en known_devices.json. En futuras auditorías se marcarán intrusos nuevos.');
+        runAudit(false);
+      }
+    }
+
+    function exportJSON() {
+      if (!lastReport) return;
+      const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'netaudit-report.json';
+      a.click();
+    }
+
+    // Ejecutar automáticamente una auditoría inicial al abrir la app
+    window.addEventListener('DOMContentLoaded', () => runAudit(true));
+  </script>
+</body>
+</html>
