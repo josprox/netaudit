@@ -1,11 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
-	"sort"
-	"strconv"
-	"strings"
 )
 
 type WifiInterface struct {
@@ -118,138 +114,27 @@ func runWifiAudit() WifiAudit {
 	}
 }
 
-func getWifiInterface() (WifiInterface, error) {
-	out, err := runCmd("netsh", "wlan", "show", "interfaces")
-	if err != nil && out == "" {
-		return WifiInterface{}, err
-	}
-	var w WifiInterface
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(parts[0]))
-		val := strings.TrimSpace(parts[1])
-
-		switch {
-		case key == "ssid":
-			w.SSID = val
-		case strings.Contains(key, "bssid"):
-			w.BSSID = strings.ToLower(val)
-		case key == "banda" || key == "band":
-			w.Band = val
-		case key == "canal" || key == "channel":
-			w.Channel, _ = strconv.Atoi(val)
-		case strings.Contains(key, "tipo de radio") || strings.Contains(key, "radio type"):
-			w.RadioType = val
-		case strings.Contains(key, "autenticación") || strings.Contains(key, "authentication"):
-			w.Auth = val
-		case key == "cifrado" || key == "cipher":
-			w.Cipher = val
-		case strings.Contains(key, "recepción") || strings.Contains(key, "receive rate"):
-			w.RxMbps, _ = strconv.Atoi(val)
-		case strings.Contains(key, "transmisión") || strings.Contains(key, "transmit rate"):
-			w.TxMbps, _ = strconv.Atoi(val)
-		case key == "señal" || key == "signal":
-			w.SignalPct, _ = strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(val, "%")))
-		case key == "rssi":
-			w.RSSI, _ = strconv.Atoi(val)
-		}
-	}
-	return w, nil
-}
-
-func scanWifiNetworks(own WifiInterface) ([]NeighborAP, error) {
-	out, err := runCmd("netsh", "wlan", "show", "networks", "mode=bssid")
-	if err != nil && out == "" {
-		return nil, err
-	}
-	var aps []NeighborAP
-	var currentSSID string
-	var currentAP *NeighborAP
-
-	ownPrefix := ""
-	if len(own.BSSID) >= 14 {
-		ownPrefix = own.BSSID[:14]
-	}
-
-	flush := func() {
-		if currentAP != nil && currentAP.BSSID != "" {
-			if currentAP.Channel > 0 {
-				if currentAP.Channel <= 14 {
-					currentAP.Band = "2.4 GHz"
-				} else {
-					currentAP.Band = "5 GHz"
-				}
-			}
-			// Identificar si es nuestra propia red (mismo BSSID o mismo router dual-band)
-			if currentAP.BSSID == own.BSSID || (ownPrefix != "" && strings.HasPrefix(currentAP.BSSID, ownPrefix)) {
-				currentAP.IsOwn = true
-			}
-			aps = append(aps, *currentAP)
-		}
-		currentAP = nil
-	}
-
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(parts[0]))
-		val := strings.TrimSpace(parts[1])
-
-		switch {
-		case strings.HasPrefix(key, "ssid "):
-			flush()
-			currentSSID = val
-			if currentSSID == "" {
-				currentSSID = "(oculta)"
-			}
-		case strings.HasPrefix(key, "bssid "):
-			flush()
-			currentAP = &NeighborAP{
-				SSID:  currentSSID,
-				BSSID: strings.ToLower(val),
-			}
-		case currentAP != nil && (key == "señal" || key == "signal"):
-			currentAP.SignalPct, _ = strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(val, "%")))
-		case currentAP != nil && (key == "canal" || key == "channel"):
-			currentAP.Channel, _ = strconv.Atoi(val)
-		case currentAP != nil && (strings.Contains(key, "tipo de radio") || strings.Contains(key, "radio type")):
-			currentAP.RadioType = val
-		}
-	}
-	flush()
-
-	sort.Slice(aps, func(i, j int) bool {
-		return aps[i].SignalPct > aps[j].SignalPct
-	})
-	return aps, nil
-}
-
 func printWifiAudit(a WifiAudit) {
 	w := a.Interface
 	fmt.Println("[1] INTERFAZ WI-FI ACTUAL")
-	fmt.Printf("    SSID / BSSID : %s (%s)\n", w.SSID, w.BSSID)
-	fmt.Printf("    Banda/Canal  : %s | Canal %d | Radio: %s\n", w.Band, w.Channel, w.RadioType)
-	fmt.Printf("    Seguridad    : %s (%s)\n", w.Auth, w.Cipher)
-	fmt.Printf("    Enlace       : Rx %d Mbps / Tx %d Mbps\n", w.RxMbps, w.TxMbps)
-	fmt.Printf("    Señal        : %d%% (RSSI: %d dBm)\n\n", w.SignalPct, w.RSSI)
+	if w.SSID == "" {
+		fmt.Println("    No se detectó interfaz Wi-Fi activa (posible conexión por Ethernet).\n")
+	} else {
+		fmt.Printf("    SSID / BSSID : %s (%s)\n", w.SSID, w.BSSID)
+		fmt.Printf("    Banda/Canal  : %s | Canal %d | Radio: %s\n", w.Band, w.Channel, w.RadioType)
+		fmt.Printf("    Seguridad    : %s (%s)\n", w.Auth, w.Cipher)
+		fmt.Printf("    Enlace       : Rx %d Mbps / Tx %d Mbps\n", w.RxMbps, w.TxMbps)
+		fmt.Printf("    Señal        : %d%% (RSSI: %d dBm)\n\n", w.SignalPct, w.RSSI)
+	}
 
 	fmt.Println("[2] AUDITORÍA DE CANALES Y REDES VECINAS")
 	if len(a.Neighbors) <= 1 {
-		fmt.Println("    Solo se detectó 1 red visible (activa Ubicación en Windows para ver vecinas).")
+		fmt.Println("    Solo se detectó 1 red o ninguna visible desde el sistema.")
 	} else {
 		fmt.Printf("    Redes / BSSIDs detectados: %d\n", len(a.Neighbors))
 		for _, ap := range a.Neighbors {
 			tag := ""
-			if ap.BSSID == w.BSSID {
+			if ap.BSSID != "" && ap.BSSID == w.BSSID {
 				tag = " <-- TU RED (actual)"
 			} else if ap.IsOwn {
 				tag = " <-- TU ROUTER (otra banda)"

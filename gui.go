@@ -115,7 +115,7 @@ func startGUI(port int, knownPath string) {
 			return
 		}
 		_, _, ifaceName, _ := getNetworkTopology()
-		if err := applyWindowsDNS(ifaceName, body.Mode, body.Servers); err != nil {
+		if err := applySystemDNS(ifaceName, body.Mode, body.Servers); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

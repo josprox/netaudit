@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,9 +123,7 @@ func scanSubnetDevices(localIP string) []Device {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			cmd := exec.Command("ping", "-n", "1", "-w", "250", t)
-			hideChildWindow(cmd)
-			_ = cmd.Run()
+			_, _ = pingOnce(t, 250)
 			conn, err := net.DialTimeout("tcp", net.JoinHostPort(t, "62078"), 150*time.Millisecond)
 			if err == nil {
 				conn.Close()
@@ -137,36 +132,7 @@ func scanSubnetDevices(localIP string) []Device {
 	}
 	wg.Wait()
 
-	out, _ := runCmd("arp", "-a")
-	re := regexp.MustCompile(`^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F-]{17})\s+(\S+)`)
-
-	var devices []Device
-	seen := map[string]bool{}
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		m := re.FindStringSubmatch(scanner.Text())
-		if len(m) != 4 {
-			continue
-		}
-		devIP := m[1]
-		mac := strings.ToLower(strings.ReplaceAll(m[2], "-", ":"))
-		if !strings.HasPrefix(devIP, prefix) || devIP == prefix+"255" || mac == "ff:ff:ff:ff:ff:ff" || strings.HasPrefix(mac, "01:00:5e:") {
-			continue
-		}
-		if seen[devIP] {
-			continue
-		}
-		seen[devIP] = true
-
-		isRand := isLocallyAdministeredMAC(mac)
-		vendor := lookupVendor(mac, isRand)
-		devices = append(devices, Device{
-			IP:       devIP,
-			MAC:      mac,
-			Vendor:   vendor,
-			IsRandom: isRand,
-		})
-	}
+	devices := getARPTable(prefix)
 
 	// Resolver hostname + sondeo ligero de servicios LAN para identificar qué es cada equipo
 	var probeWg sync.WaitGroup

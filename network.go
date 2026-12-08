@@ -7,7 +7,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +49,7 @@ type NetworkAudit struct {
 
 func runNetworkAudit(runSpeed bool) NetworkAudit {
 	localIP, gwIP, ifaceName, vpns := getNetworkTopology()
-	dnsAddrs := getDNSServers(ifaceName)
+	dnsAddrs := getSystemDNSServers(ifaceName)
 
 	var configured []DNSResult
 	for _, s := range dnsAddrs {
@@ -78,7 +77,7 @@ func runNetworkAudit(runSpeed bool) NetworkAudit {
 		}
 	}
 
-	routerPing := measureTCPOrPing(gwIP, 8)
+	routerPing := measureICMPPing(gwIP, 8)
 	inetPing := measureICMPPing("8.8.8.8", 8)
 
 	var downMbps, upMbps, loadedAvg, delta float64
@@ -115,6 +114,7 @@ func getNetworkTopology() (localIP, gatewayIP, ifaceName string, vpns []string) 
 	if err != nil {
 		return
 	}
+	var fallbackIP, fallbackName string
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -127,32 +127,33 @@ func getNetworkTopology() (localIP, gatewayIP, ifaceName string, vpns []string) 
 				continue
 			}
 			ip := ipnet.IP.To4()
-			if strings.Contains(nameLower, "tailscale") || strings.Contains(nameLower, "wireguard") || strings.Contains(nameLower, "vpn") {
+			if strings.Contains(nameLower, "tailscale") || strings.Contains(nameLower, "wireguard") || strings.Contains(nameLower, "vpn") || strings.HasPrefix(nameLower, "tun") || strings.HasPrefix(nameLower, "utun") {
 				vpns = append(vpns, fmt.Sprintf("%s (%s)", iface.Name, ip.String()))
+				continue
 			}
-			if (strings.Contains(nameLower, "wi-fi") || strings.Contains(nameLower, "wlan")) && localIP == "" {
+			if strings.Contains(nameLower, "vmware") || strings.Contains(nameLower, "virtual") || strings.Contains(nameLower, "docker") || strings.Contains(nameLower, "veth") {
+				continue
+			}
+			isWifi := strings.Contains(nameLower, "wi-fi") || strings.Contains(nameLower, "wlan") || strings.HasPrefix(nameLower, "wlp") || nameLower == "en0"
+			if isWifi && localIP == "" {
 				localIP = ip.String()
 				ifaceName = iface.Name
 				gatewayIP = fmt.Sprintf("%d.%d.%d.1", ip[0], ip[1], ip[2])
+			} else if fallbackIP == "" {
+				fallbackIP = ip.String()
+				fallbackName = iface.Name
 			}
 		}
 	}
-	return
-}
-
-func getDNSServers(ifaceName string) []string {
-	out, _ := runCmd("netsh", "interface", "ipv4", "show", "dnsservers", ifaceName)
-	re := regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	matches := re.FindAllString(out, -1)
-	seen := map[string]bool{}
-	var res []string
-	for _, m := range matches {
-		if !seen[m] {
-			seen[m] = true
-			res = append(res, m)
+	if localIP == "" && fallbackIP != "" {
+		localIP = fallbackIP
+		ifaceName = fallbackName
+		ip := net.ParseIP(localIP).To4()
+		if ip != nil {
+			gatewayIP = fmt.Sprintf("%d.%d.%d.1", ip[0], ip[1], ip[2])
 		}
 	}
-	return res
+	return
 }
 
 func testDNSServer(server, label string) DNSResult {
@@ -178,21 +179,11 @@ func testDNSServer(server, label string) DNSResult {
 	return DNSResult{Server: server, Label: label, LatencyMs: 2000, OK: false, Error: lastErr.Error()}
 }
 
-func measureTCPOrPing(target string, count int) PingStats {
-	return measureICMPPing(target, count)
-}
-
 func measureICMPPing(target string, count int) PingStats {
 	var rtts []float64
-	re := regexp.MustCompile(`(?i)(?:tiempo|time)[=<]\s*(\d+)\s*ms`)
 	for i := 0; i < count; i++ {
-		out, err := runCmd("ping", "-n", "1", "-w", "1000", target)
-		if err == nil {
-			if m := re.FindStringSubmatch(out); len(m) == 2 {
-				var ms float64
-				fmt.Sscanf(m[1], "%f", &ms)
-				rtts = append(rtts, ms)
-			}
+		if ms, ok := pingOnce(target, 1000); ok {
+			rtts = append(rtts, ms)
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -234,14 +225,13 @@ func measureICMPPing(target string, count int) PingStats {
 func measureDownloadAndBufferbloat(pingTarget string) (mbps float64, loadedPingAvg float64) {
 	client := &http.Client{Timeout: 25 * time.Second}
 	done := make(chan struct{})
-	var pingRes PingStats
+	var pingAvg float64
 	var wg sync.WaitGroup
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		var rtts []float64
-		re := regexp.MustCompile(`(?i)(?:tiempo|time)[=<]\s*(\d+)\s*ms`)
 		for {
 			select {
 			case <-done:
@@ -250,17 +240,12 @@ func measureDownloadAndBufferbloat(pingTarget string) (mbps float64, loadedPingA
 					for _, v := range rtts {
 						sum += v
 					}
-					pingRes.AvgMs = sum / float64(len(rtts))
+					pingAvg = sum / float64(len(rtts))
 				}
 				return
 			default:
-				out, err := runCmd("ping", "-n", "1", "-w", "1000", pingTarget)
-				if err == nil {
-					if m := re.FindStringSubmatch(out); len(m) == 2 {
-						var ms float64
-						fmt.Sscanf(m[1], "%f", &ms)
-						rtts = append(rtts, ms)
-					}
+				if ms, ok := pingOnce(pingTarget, 1000); ok {
+					rtts = append(rtts, ms)
 				}
 			}
 		}
@@ -278,11 +263,11 @@ func measureDownloadAndBufferbloat(pingTarget string) (mbps float64, loadedPingA
 	}
 	close(done)
 	wg.Wait()
-	return mbps, pingRes.AvgMs
+	return mbps, pingAvg
 }
 
 func measureUpload() float64 {
-	payload := make([]byte, 5*1024*1024) // 5 MiB
+	payload := make([]byte, 5*1024*1024)
 	client := &http.Client{Timeout: 25 * time.Second}
 	start := time.Now()
 	resp, err := client.Post("https://speed.cloudflare.com/__up", "application/octet-stream", io.NopCloser(strings.NewReader(string(payload))))
@@ -337,42 +322,4 @@ func printNetworkAudit(n NetworkAudit, runSpeed bool) {
 		}
 		fmt.Println()
 	}
-}
-
-func applyWindowsDNS(ifaceName string, mode string, servers []string) error {
-	if ifaceName == "" {
-		ifaceName = "Wi-Fi"
-	}
-	var cmds []string
-	if mode == "auto" || len(servers) == 0 {
-		cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 set dnsservers name="%s" source=dhcp`, ifaceName))
-	} else {
-		for _, s := range servers {
-			ip := net.ParseIP(strings.TrimSpace(s))
-			if ip == nil || ip.To4() == nil {
-				return fmt.Errorf("IP DNS inválida: %s", s)
-			}
-		}
-		primary := strings.TrimSpace(servers[0])
-		cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 set dnsservers name="%s" static %s primary`, ifaceName, primary))
-		if len(servers) > 1 {
-			secondary := strings.TrimSpace(servers[1])
-			cmds = append(cmds, fmt.Sprintf(`netsh interface ipv4 add dnsservers name="%s" %s index=2`, ifaceName, secondary))
-		}
-	}
-	cmds = append(cmds, "ipconfig /flushdns")
-	joined := strings.Join(cmds, " && ")
-
-	// Intentar directo (si ya tiene permisos de administrador)
-	if _, err := runCmd("cmd", "/c", joined); err == nil {
-		return nil
-	}
-	// Si requiere elevación UAC, solicitarla con Start-Process -Verb RunAs
-	psArg := strings.ReplaceAll(joined, "'", "''")
-	psCmd := fmt.Sprintf("Start-Process cmd -ArgumentList '/c %s' -Verb RunAs -Wait -WindowStyle Hidden", psArg)
-	out, err := runCmd("powershell", "-NoProfile", "-Command", psCmd)
-	if err != nil {
-		return fmt.Errorf("no se pudo aplicar DNS (¿se canceló UAC?): %v %s", err, strings.TrimSpace(out))
-	}
-	return nil
 }

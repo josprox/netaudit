@@ -31,16 +31,16 @@ func main() {
 		_, _, ifaceName, _ := getNetworkTopology()
 		var err error
 		if strings.EqualFold(strings.TrimSpace(*setDNS), "auto") {
-			err = applyWindowsDNS(ifaceName, "auto", nil)
+			err = applySystemDNS(ifaceName, "auto", nil)
 		} else {
 			parts := strings.Split(*setDNS, ",")
-			err = applyWindowsDNS(ifaceName, "static", parts)
+			err = applySystemDNS(ifaceName, "static", parts)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[!] Error aplicando DNS: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("[OK] DNS actualizados en '%s' (%s) y caché limpiada.\n", ifaceName, *setDNS)
+		fmt.Printf("[OK] DNS actualizados en '%s' (%s).\n", ifaceName, *setDNS)
 		if !*cliMode && !*jsonStdout {
 			return
 		}

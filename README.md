@@ -1,6 +1,6 @@
 # 📡 NetAudit
 
-**NetAudit** es una herramienta de código abierto escrita en **Go** para realizar auditorías completas de red doméstica en Windows: analiza tu conexión Wi-Fi, congestión de canales vecinos, servidores DNS, latencia/jitter, velocidad real, bufferbloat, calidad estimada para **Streaming (1080p / 4K UHD)** y **Gaming Online**, e inventario de dispositivos para detectar posibles intrusos.
+**NetAudit** es una herramienta de código abierto escrita en **Go** para realizar auditorías completas de red doméstica en **Windows, Linux y macOS**: analiza tu conexión Wi-Fi, congestión de canales vecinos, servidores DNS, latencia/jitter, velocidad real, bufferbloat, calidad estimada para **Streaming (1080p / 4K UHD)** y **Gaming Online**, e inventario de dispositivos para detectar posibles intrusos.
 
 Incluye **interfaz gráfica moderna (GUI)** al abrirse normalmente y **modo CLI / JSON** diseñado para scripts y asistentes de IA.
 
@@ -27,8 +27,18 @@ Requiere **Go 1.21+** (sin dependencias externas ni CGO).
 ```bash
 git clone https://github.com/josprox/netaudit.git
 cd netaudit
+
+# Windows
 go build -o netaudit.exe .
+
+# Linux / macOS
+go build -o netaudit .
 ```
+
+> **Requisitos por sistema:**
+> - **Windows:** `netsh`, `ping`, `arp` (incluidos por defecto).
+> - **Linux:** `nmcli` (NetworkManager) para Wi-Fi y cambio de DNS, `/proc/net/arp` y `ping`.
+> - **macOS:** `system_profiler`, `scutil`, `networksetup`, `arp` y `ping` (incluidos por defecto).
 
 ---
 
