@@ -389,8 +389,14 @@
       const w = wifi.interface || {};
       document.getElementById('wifiMain').textContent = w.ssid ? `${w.ssid} (Ch ${w.channel})` : 'Ethernet / Sin Wi-Fi';
       document.getElementById('wifiLink').textContent = w.rx_mbps ? `${w.rx_mbps} Mbps · ${w.signal_pct}%` : '-';
-      document.getElementById('chanRec').innerHTML =
-        `Recomendado — <b>2.4 GHz:</b> Canal ${wifi.best_channel_24ghz} | <b>5 GHz:</b> Canal ${wifi.best_channel_5ghz}`;
+      const nCount = (wifi.neighbors || []).length;
+      if (nCount <= 1) {
+        document.getElementById('chanRec').innerHTML =
+          `Solo 1 red visible (activa <b>Ubicación</b> en Windows para escanear vecinos) · Ch 2.4: ${wifi.best_channel_24ghz} | Ch 5: ${wifi.best_channel_5ghz}`;
+      } else {
+        document.getElementById('chanRec').innerHTML =
+          `${nCount} redes detectadas · Recomendado — <b>2.4 GHz:</b> Canal ${wifi.best_channel_24ghz} | <b>5 GHz:</b> Canal ${wifi.best_channel_5ghz}`;
+      }
       renderBars('bars24', wifi.scores_24ghz || [], wifi.best_channel_24ghz);
       renderBars('bars5', wifi.scores_5ghz || [], wifi.best_channel_5ghz);
     }

@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
+	"unsafe"
 )
 
 func getWifiInterface() (WifiInterface, error) {
@@ -57,7 +60,41 @@ func getWifiInterface() (WifiInterface, error) {
 	return w, nil
 }
 
+func triggerWindowsWlanScan() {
+	wlanapi := syscall.NewLazyDLL("wlanapi.dll")
+	wlanOpenHandle := wlanapi.NewProc("WlanOpenHandle")
+	wlanCloseHandle := wlanapi.NewProc("WlanCloseHandle")
+	wlanEnumInterfaces := wlanapi.NewProc("WlanEnumInterfaces")
+	wlanScan := wlanapi.NewProc("WlanScan")
+	wlanFreeMemory := wlanapi.NewProc("WlanFreeMemory")
+
+	var negotiated uint32
+	var handle syscall.Handle
+	r, _, _ := wlanOpenHandle.Call(2, 0, uintptr(unsafe.Pointer(&negotiated)), uintptr(unsafe.Pointer(&handle)))
+	if r != 0 || handle == 0 {
+		return
+	}
+	defer wlanCloseHandle.Call(uintptr(handle), 0)
+
+	var listPtr uintptr
+	r, _, _ = wlanEnumInterfaces.Call(uintptr(handle), 0, uintptr(unsafe.Pointer(&listPtr)))
+	if r != 0 || listPtr == 0 {
+		return
+	}
+	defer wlanFreeMemory.Call(listPtr)
+
+	// WLAN_INTERFACE_INFO_LIST: dwNumberOfItems (uint32), dwIndex (uint32), InterfaceInfo[0].InterfaceGuid (16 bytes)
+	numItems := *(*uint32)(unsafe.Pointer(listPtr))
+	if numItems == 0 {
+		return
+	}
+	guidPtr := listPtr + 8
+	_, _, _ = wlanScan.Call(uintptr(handle), guidPtr, 0, 0, 0)
+	time.Sleep(1500 * time.Millisecond)
+}
+
 func scanWifiNetworks(own WifiInterface) ([]NeighborAP, error) {
+	triggerWindowsWlanScan()
 	out, err := runCmd("netsh", "wlan", "show", "networks", "mode=bssid")
 	if err != nil && out == "" {
 		return nil, err
