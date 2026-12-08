@@ -254,3 +254,13 @@ func rssiToPercent(rssi int) int {
 	}
 	return 2 * (rssi + 100)
 }
+
+func getDefaultGateway() string {
+	if out, err := runCmd("route", "-n", "get", "default"); err == nil {
+		re := regexp.MustCompile(`gateway:\s*(\d+\.\d+\.\d+\.\d+)`)
+		if m := re.FindStringSubmatch(out); len(m) == 2 {
+			return m[1]
+		}
+	}
+	return ""
+}

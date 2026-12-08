@@ -42,6 +42,36 @@ func startGUI(port int, knownPath string) {
 		json.NewEncoder(w).Encode(rep)
 	})
 
+	mux.HandleFunc("/api/audit/stream", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+
+		var sseMu sync.Mutex
+		emit := func(event string, payload any) {
+			data, err := json.Marshal(payload)
+			if err != nil {
+				return
+			}
+			sseMu.Lock()
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+			flusher.Flush()
+			sseMu.Unlock()
+		}
+
+		withSpeed := r.URL.Query().Get("speed") != "false"
+		rep := executeStreamingAudit(withSpeed, knownPath, false, emit)
+		latest = &rep
+	})
+
 	mux.HandleFunc("/api/devices/save", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

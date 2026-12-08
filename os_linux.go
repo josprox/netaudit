@@ -251,3 +251,13 @@ func extractLeadingInt(s string) int {
 	}
 	return 0
 }
+
+func getDefaultGateway() string {
+	if out, err := runCmd("ip", "route", "show", "default"); err == nil {
+		re := regexp.MustCompile(`default\s+via\s+(\d+\.\d+\.\d+\.\d+)`)
+		if m := re.FindStringSubmatch(out); len(m) == 2 {
+			return m[1]
+		}
+	}
+	return ""
+}

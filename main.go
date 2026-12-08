@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -106,16 +107,63 @@ func main() {
 }
 
 func executeFullAudit(runSpeed bool, knownPath string, saveKnown bool) FullReport {
+	return executeStreamingAudit(runSpeed, knownPath, saveKnown, nil)
+}
+
+func executeStreamingAudit(runSpeed bool, knownPath string, saveKnown bool, emit func(event string, payload any)) FullReport {
 	now := time.Now().Format("2006-01-02 15:04:05")
-	wifiAudit := runWifiAudit()
-	netAudit := runNetworkAudit(runSpeed)
-	devAudit := runDevicesAudit(netAudit.LocalIP, knownPath, saveKnown)
+	localIP, _, _, _ := getNetworkTopology()
+
+	var (
+		wifiAudit WifiAudit
+		netAudit  NetworkAudit
+		devAudit  DevicesAudit
+		wg        sync.WaitGroup
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		wifiAudit = runWifiAudit()
+		if emit != nil {
+			emit("wifi", wifiAudit)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		netAudit = runNetworkBaseAudit()
+		if emit != nil {
+			emit("network", netAudit)
+		}
+		if runSpeed {
+			netAudit.DownloadMbps, netAudit.UploadMbps, netAudit.LoadedPingAvgMs, netAudit.BufferbloatDelta = runSpeedAudit(netAudit.InternetPing.AvgMs)
+			if emit != nil {
+				emit("speed", map[string]float64{
+					"download_mbps":      netAudit.DownloadMbps,
+					"upload_mbps":        netAudit.UploadMbps,
+					"loaded_ping_avg_ms": netAudit.LoadedPingAvgMs,
+					"bufferbloat_delta":  netAudit.BufferbloatDelta,
+				})
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		devAudit = runDevicesAudit(localIP, knownPath, saveKnown)
+		if emit != nil {
+			emit("devices", devAudit)
+		}
+	}()
+
+	wg.Wait()
 
 	score, recs := evaluateHealth(wifiAudit, netAudit, devAudit, runSpeed)
 	stream := evaluateStreaming(wifiAudit, netAudit, runSpeed)
 	game := evaluateGaming(netAudit, runSpeed)
 
-	return FullReport{
+	rep := FullReport{
 		Timestamp:       now,
 		HealthScore:     score,
 		Streaming:       stream,
@@ -125,6 +173,10 @@ func executeFullAudit(runSpeed bool, knownPath string, saveKnown bool) FullRepor
 		Devices:         devAudit,
 		Recommendations: recs,
 	}
+	if emit != nil {
+		emit("done", rep)
+	}
+	return rep
 }
 
 func resolvePath(p string) string {

@@ -216,6 +216,21 @@
       font-size: 0.8rem;
       color: var(--muted);
     }
+    .skeleton {
+      display: inline-block;
+      height: 16px;
+      width: 100%;
+      border-radius: 8px;
+      background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.3s infinite linear;
+    }
+    .skeleton.lg { height: 26px; width: 70%; }
+    .skeleton.sm { height: 12px; width: 55%; }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
   </style>
 </head>
 <body>
@@ -329,6 +344,7 @@
 
   <script>
     let lastReport = null;
+    let activeStream = null;
     const history = [];
 
     function badgeClass(status) {
@@ -338,7 +354,81 @@
       return 'b-bad';
     }
 
-    async function runAudit(withSpeed) {
+    function setLoadingSkeletons(withSpeed) {
+      document.getElementById('scoreNum').textContent = '..';
+      document.getElementById('scoreArc').style.strokeDashoffset = 351.86;
+      document.getElementById('timestampTxt').innerHTML = '<span class="skeleton sm"></span>';
+
+      document.getElementById('streamBadge').className = 'badge b-warn';
+      document.getElementById('streamBadge').textContent = 'Analizando';
+      document.getElementById('streamQuality').innerHTML = '<span class="skeleton lg"></span>';
+      document.getElementById('streamSummary').innerHTML = '<span class="skeleton sm"></span>';
+
+      document.getElementById('gameBadge').className = 'badge b-warn';
+      document.getElementById('gameBadge').textContent = 'Analizando';
+      document.getElementById('gameRating').innerHTML = '<span class="skeleton lg"></span>';
+      document.getElementById('gameSummary').innerHTML = '<span class="skeleton sm"></span>';
+
+      ['wifiMain','wifiLink','pingMain','dnsMain'].forEach(id => {
+        document.getElementById(id).innerHTML = '<span class="skeleton"></span>';
+      });
+      document.getElementById('speedMain').innerHTML = withSpeed ? '<span class="skeleton"></span>' : 'Omitido';
+      document.getElementById('bloatMain').innerHTML = withSpeed ? '<span class="skeleton"></span>' : 'N/A';
+
+      document.getElementById('chanRec').innerHTML = '<span class="skeleton sm"></span>';
+      document.getElementById('bars24').innerHTML = '<span class="skeleton"></span>';
+      document.getElementById('bars5').innerHTML = '<span class="skeleton"></span>';
+      document.getElementById('recsList').innerHTML = '<li><span class="skeleton"></span></li><li><span class="skeleton"></span></li>';
+      document.getElementById('devTable').innerHTML = `
+        <tr><td colspan="6"><span class="skeleton"></span></td></tr>
+        <tr><td colspan="6"><span class="skeleton"></span></td></tr>
+        <tr><td colspan="6"><span class="skeleton"></span></td></tr>`;
+    }
+
+    function renderWifiSection(wifi) {
+      const w = wifi.interface || {};
+      document.getElementById('wifiMain').textContent = w.ssid ? `${w.ssid} (Ch ${w.channel})` : 'Ethernet / Sin Wi-Fi';
+      document.getElementById('wifiLink').textContent = w.rx_mbps ? `${w.rx_mbps} Mbps · ${w.signal_pct}%` : '-';
+      document.getElementById('chanRec').innerHTML =
+        `Recomendado — <b>2.4 GHz:</b> Canal ${wifi.best_channel_24ghz} | <b>5 GHz:</b> Canal ${wifi.best_channel_5ghz}`;
+      renderBars('bars24', wifi.scores_24ghz || [], wifi.best_channel_24ghz);
+      renderBars('bars5', wifi.scores_5ghz || [], wifi.best_channel_5ghz);
+    }
+
+    function renderNetworkBaseSection(net) {
+      document.getElementById('pingMain').textContent =
+        `${net.router_ping.avg_ms.toFixed(1)} ms / ${net.internet_ping.avg_ms.toFixed(1)} ms`;
+      document.getElementById('dnsMain').textContent = net.best_public_dns || '-';
+    }
+
+    function renderDevicesSection(devAudit) {
+      const devs = devAudit.devices || [];
+      document.getElementById('devCount').textContent = devs.length;
+      const tb = document.getElementById('devTable');
+      tb.innerHTML = '';
+      devs.forEach(d => {
+        const tr = document.createElement('tr');
+        const state = d.is_new
+          ? `<span class="badge b-bad" style="margin:0">NUEVO / REVISAR</span>`
+          : (devAudit.has_known_file ? `<span class="badge b-ok" style="margin:0">Conocido</span>` : `<span class="muted">Sin lista</span>`);
+        const name = d.hostname || d.vendor || 'Desconocido';
+        const svc = (d.services && d.services.length) ? d.services.join(', ') : '-';
+        tr.innerHTML = `
+          <td>${d.ip}</td>
+          <td><code>${d.mac}</code></td>
+          <td>${name}</td>
+          <td>${svc}</td>
+          <td><input class="label-input" data-mac="${d.mac}" value="${d.label || ''}" placeholder="Ej. TV Sala" onchange="updateLabel('${d.mac}', this.value)"/></td>
+          <td>${state}</td>`;
+        tb.appendChild(tr);
+      });
+    }
+
+    function runAudit(withSpeed) {
+      if (activeStream) {
+        activeStream.close();
+        activeStream = null;
+      }
       const btnFull = document.getElementById('btnFull');
       const btnFast = document.getElementById('btnFast');
       const statusBar = document.getElementById('statusBar');
@@ -348,25 +438,54 @@
       btnFast.disabled = true;
       statusBar.classList.add('active');
       statusText.textContent = withSpeed
-        ? 'Analizando Wi-Fi, canales, DNS, latencia, velocidad (20 MB) y dispositivos...'
-        : 'Analizando Wi-Fi, canales, DNS, latencia y dispositivos...';
+        ? 'Ejecutando pruebas en paralelo (Wi-Fi, DNS, dispositivos y velocidad)...'
+        : 'Ejecutando pruebas en paralelo (Wi-Fi, DNS y dispositivos)...';
+      setLoadingSkeletons(withSpeed);
 
-      try {
-        const res = await fetch('/api/audit?speed=' + withSpeed, { method: 'POST' });
-        if (!res.ok) throw new Error('Error HTTP ' + res.status);
-        const data = await res.json();
+      const es = new EventSource('/api/audit/stream?speed=' + withSpeed);
+      activeStream = es;
+
+      es.addEventListener('wifi', e => {
+        renderWifiSection(JSON.parse(e.data));
+        statusText.textContent = 'Wi-Fi listo · analizando DNS, latencia y dispositivos...';
+      });
+
+      es.addEventListener('network', e => {
+        renderNetworkBaseSection(JSON.parse(e.data));
+      });
+
+      es.addEventListener('devices', e => {
+        renderDevicesSection(JSON.parse(e.data));
+        statusText.textContent = withSpeed ? 'Dispositivos listos · midiendo velocidad y bufferbloat...' : 'Finalizando diagnóstico...';
+      });
+
+      es.addEventListener('speed', e => {
+        const s = JSON.parse(e.data);
+        document.getElementById('speedMain').textContent = `↓ ${s.download_mbps.toFixed(1)} / ↑ ${s.upload_mbps.toFixed(1)} Mbps`;
+        document.getElementById('bloatMain').textContent = `+${s.bufferbloat_delta.toFixed(1)} ms`;
+      });
+
+      es.addEventListener('done', e => {
+        const data = JSON.parse(e.data);
         lastReport = data;
         renderReport(data);
         document.getElementById('btnSave').disabled = false;
         document.getElementById('btnExport').disabled = false;
         document.getElementById('btnBestDNS').disabled = false;
-      } catch (e) {
-        alert('Error al ejecutar auditoría: ' + e.message);
-      } finally {
         btnFull.disabled = false;
         btnFast.disabled = false;
         statusBar.classList.remove('active');
-      }
+        es.close();
+        activeStream = null;
+      });
+
+      es.onerror = () => {
+        btnFull.disabled = false;
+        btnFast.disabled = false;
+        statusBar.classList.remove('active');
+        es.close();
+        activeStream = null;
+      };
     }
 
     function renderReport(r) {
@@ -392,25 +511,14 @@
       document.getElementById('gameRating').textContent = r.gaming.rating;
       document.getElementById('gameSummary').textContent = r.gaming.summary;
 
-      // KV stats
-      const w = r.wifi.interface;
-      document.getElementById('wifiMain').textContent = `${w.ssid || '-'} (Ch ${w.channel})`;
-      document.getElementById('wifiLink').textContent = `${w.rx_mbps} Mbps · ${w.signal_pct}%`;
+      renderWifiSection(r.wifi);
+      renderNetworkBaseSection(r.network);
       document.getElementById('speedMain').textContent = r.network.download_mbps > 0
         ? `↓ ${r.network.download_mbps.toFixed(1)} / ↑ ${r.network.upload_mbps.toFixed(1)} Mbps`
         : 'Omitido';
-      document.getElementById('pingMain').textContent =
-        `${r.network.router_ping.avg_ms.toFixed(1)} ms / ${r.network.internet_ping.avg_ms.toFixed(1)} ms`;
       document.getElementById('bloatMain').textContent = r.network.download_mbps > 0
         ? `+${r.network.bufferbloat_delta_ms.toFixed(1)} ms`
         : 'N/A';
-      document.getElementById('dnsMain').textContent = r.network.best_public_dns || '-';
-
-      // Channels
-      document.getElementById('chanRec').innerHTML =
-        `Recomendado — <b>2.4 GHz:</b> Canal ${r.wifi.best_channel_24ghz} | <b>5 GHz:</b> Canal ${r.wifi.best_channel_5ghz}`;
-      renderBars('bars24', r.wifi.scores_24ghz || [], r.wifi.best_channel_24ghz);
-      renderBars('bars5', r.wifi.scores_5ghz || [], r.wifi.best_channel_5ghz);
 
       // Recommendations
       const recsList = document.getElementById('recsList');
@@ -421,33 +529,13 @@
         recsList.appendChild(li);
       });
 
-      // Devices
-      const devs = r.devices.devices || [];
-      document.getElementById('devCount').textContent = devs.length;
-      const tb = document.getElementById('devTable');
-      tb.innerHTML = '';
-      devs.forEach(d => {
-        const tr = document.createElement('tr');
-        const state = d.is_new
-          ? `<span class="badge b-bad" style="margin:0">NUEVO / REVISAR</span>`
-          : (r.devices.has_known_file ? `<span class="badge b-ok" style="margin:0">Conocido</span>` : `<span class="muted">Sin lista</span>`);
-        const name = d.hostname || d.vendor || 'Desconocido';
-        const svc = (d.services && d.services.length) ? d.services.join(', ') : '-';
-        tr.innerHTML = `
-          <td>${d.ip}</td>
-          <td><code>${d.mac}</code></td>
-          <td>${name}</td>
-          <td>${svc}</td>
-          <td><input class="label-input" data-mac="${d.mac}" value="${d.label || ''}" placeholder="Ej. TV Sala" onchange="updateLabel('${d.mac}', this.value)"/></td>
-          <td>${state}</td>`;
-        tb.appendChild(tr);
-      });
+      renderDevicesSection(r.devices);
 
       // History
       history.unshift({
         time: r.timestamp.split(' ')[1] || r.timestamp,
         score: score,
-        ch: w.channel,
+        ch: (r.wifi.interface && r.wifi.interface.channel) || 0,
         dl: r.network.download_mbps.toFixed(0),
         ping: r.network.internet_ping.avg_ms.toFixed(1)
       });

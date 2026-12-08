@@ -223,3 +223,14 @@ func getARPTable(prefix string) []Device {
 	}
 	return devices
 }
+
+func getDefaultGateway() string {
+	out, err := runCmd("route", "print", "0.0.0.0")
+	if err == nil {
+		re := regexp.MustCompile(`0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)`)
+		if m := re.FindStringSubmatch(out); len(m) == 2 {
+			return m[1]
+		}
+	}
+	return ""
+}

@@ -47,15 +47,30 @@ type NetworkAudit struct {
 	BufferbloatDelta float64     `json:"bufferbloat_delta_ms"`
 }
 
-func runNetworkAudit(runSpeed bool) NetworkAudit {
+func runNetworkBaseAudit() NetworkAudit {
 	localIP, gwIP, ifaceName, vpns := getNetworkTopology()
 	dnsAddrs := getSystemDNSServers(ifaceName)
 
-	var configured []DNSResult
-	for _, s := range dnsAddrs {
-		configured = append(configured, testDNSServer(s, "Configurado"))
+	var (
+		configured []DNSResult
+		bench      []DNSResult
+		bestDNS    = "8.8.8.8"
+		routerPing PingStats
+		inetPing   PingStats
+		wg         sync.WaitGroup
+	)
+
+	// DNS configurados en paralelo
+	configured = make([]DNSResult, len(dnsAddrs))
+	for i, s := range dnsAddrs {
+		wg.Add(1)
+		go func(idx int, srv string) {
+			defer wg.Done()
+			configured[idx] = testDNSServer(srv, "Configurado")
+		}(i, s)
 	}
 
+	// Benchmark DNS públicos en paralelo
 	publicCandidates := []struct {
 		ip    string
 		label string
@@ -65,53 +80,75 @@ func runNetworkAudit(runSpeed bool) NetworkAudit {
 		{"1.1.1.1", "Cloudflare"},
 		{"9.9.9.9", "Quad9"},
 	}
-	var bench []DNSResult
-	bestDNS := "8.8.8.8"
+	bench = make([]DNSResult, len(publicCandidates))
+	for i, c := range publicCandidates {
+		wg.Add(1)
+		go func(idx int, ip, label string) {
+			defer wg.Done()
+			bench[idx] = testDNSServer(ip, label)
+		}(i, c.ip, c.label)
+	}
+
+	// Ping router e internet en paralelo
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if gwIP != "" {
+			routerPing = measureICMPPing(gwIP, 8)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		inetPing = measureICMPPing("8.8.8.8", 8)
+	}()
+
+	wg.Wait()
+
 	bestMs := 1e9
-	for _, c := range publicCandidates {
-		res := testDNSServer(c.ip, c.label)
-		bench = append(bench, res)
+	for _, res := range bench {
 		if res.OK && res.LatencyMs < bestMs {
 			bestMs = res.LatencyMs
 			bestDNS = res.Server
 		}
 	}
 
-	routerPing := measureICMPPing(gwIP, 8)
-	inetPing := measureICMPPing("8.8.8.8", 8)
-
-	var downMbps, upMbps, loadedAvg, delta float64
-	if runSpeed {
-		downMbps, loadedAvg = measureDownloadAndBufferbloat("8.8.8.8")
-		if inetPing.AvgMs > 0 && loadedAvg > 0 {
-			delta = loadedAvg - inetPing.AvgMs
-		}
-		upMbps = measureUpload()
-	}
-
 	return NetworkAudit{
-		LocalIP:          localIP,
-		GatewayIP:        gwIP,
-		InterfaceName:    ifaceName,
-		ActiveVPNs:       vpns,
-		ConfiguredDNS:    configured,
-		PublicDNSBench:   bench,
-		BestPublicDNS:    bestDNS,
-		RouterPing:       routerPing,
-		InternetPing:     inetPing,
-		DownloadMbps:     downMbps,
-		UploadMbps:       upMbps,
-		LoadedPingAvgMs:  loadedAvg,
-		BufferbloatDelta: delta,
+		LocalIP:        localIP,
+		GatewayIP:      gwIP,
+		InterfaceName:  ifaceName,
+		ActiveVPNs:     vpns,
+		ConfiguredDNS:  configured,
+		PublicDNSBench: bench,
+		BestPublicDNS:  bestDNS,
+		RouterPing:     routerPing,
+		InternetPing:   inetPing,
 	}
 }
 
+func runSpeedAudit(baseInetAvgMs float64) (downMbps, upMbps, loadedAvg, delta float64) {
+	downMbps, loadedAvg = measureDownloadAndBufferbloat("8.8.8.8")
+	if baseInetAvgMs > 0 && loadedAvg > 0 {
+		delta = loadedAvg - baseInetAvgMs
+	}
+	upMbps = measureUpload()
+	return
+}
+
+func runNetworkAudit(runSpeed bool) NetworkAudit {
+	n := runNetworkBaseAudit()
+	if runSpeed {
+		n.DownloadMbps, n.UploadMbps, n.LoadedPingAvgMs, n.BufferbloatDelta = runSpeedAudit(n.InternetPing.AvgMs)
+	}
+	return n
+}
+
 func getNetworkTopology() (localIP, gatewayIP, ifaceName string, vpns []string) {
-	gatewayIP = "192.168.1.1"
-	ifaceName = "Wi-Fi"
+	ifaceName = ""
+	realGW := getDefaultGateway()
 
 	ifaces, err := net.Interfaces()
 	if err != nil {
+		gatewayIP = realGW
 		return
 	}
 	var fallbackIP, fallbackName string
@@ -131,14 +168,13 @@ func getNetworkTopology() (localIP, gatewayIP, ifaceName string, vpns []string) 
 				vpns = append(vpns, fmt.Sprintf("%s (%s)", iface.Name, ip.String()))
 				continue
 			}
-			if strings.Contains(nameLower, "vmware") || strings.Contains(nameLower, "virtual") || strings.Contains(nameLower, "docker") || strings.Contains(nameLower, "veth") {
+			if strings.Contains(nameLower, "vmware") || strings.Contains(nameLower, "virtual") || strings.Contains(nameLower, "docker") || strings.Contains(nameLower, "veth") || strings.Contains(nameLower, "vethernet") {
 				continue
 			}
 			isWifi := strings.Contains(nameLower, "wi-fi") || strings.Contains(nameLower, "wlan") || strings.HasPrefix(nameLower, "wlp") || nameLower == "en0"
 			if isWifi && localIP == "" {
 				localIP = ip.String()
 				ifaceName = iface.Name
-				gatewayIP = fmt.Sprintf("%d.%d.%d.1", ip[0], ip[1], ip[2])
 			} else if fallbackIP == "" {
 				fallbackIP = ip.String()
 				fallbackName = iface.Name
@@ -148,8 +184,11 @@ func getNetworkTopology() (localIP, gatewayIP, ifaceName string, vpns []string) 
 	if localIP == "" && fallbackIP != "" {
 		localIP = fallbackIP
 		ifaceName = fallbackName
-		ip := net.ParseIP(localIP).To4()
-		if ip != nil {
+	}
+	if realGW != "" {
+		gatewayIP = realGW
+	} else if localIP != "" {
+		if ip := net.ParseIP(localIP).To4(); ip != nil {
 			gatewayIP = fmt.Sprintf("%d.%d.%d.1", ip[0], ip[1], ip[2])
 		}
 	}
