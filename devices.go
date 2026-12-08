@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,36 +37,33 @@ type DevicesAudit struct {
 	NewCount     int      `json:"new_count"`
 }
 
-var ouiPrefixes = map[string]string{
-	"48:96:d9": "ZTE (Router/ONT)",
-	"94:b3:f7": "Roku",
-	"50:e4:78": "Xiaomi / MiTV",
-	"e8:d8:7e": "LG / Smart TV",
-	"2c:3b:70": "AzureWave / MediaTek",
-	"a8:4f:a4": "IoT / Smart Device",
-	"dc:a6:32": "Raspberry Pi",
-	"b8:27:eb": "Raspberry Pi",
-	"e4:5f:01": "Raspberry Pi",
-	"3c:22:fb": "Apple",
-	"f0:18:98": "Apple",
-	"28:cf:e9": "Apple",
-	"bc:92:6b": "Apple",
-	"00:1a:11": "Google",
-	"f4:f5:d8": "Google / Chromecast",
-	"44:07:0b": "Google",
-	"30:fd:38": "Google",
-	"b4:7c:9c": "Amazon",
-	"fc:65:de": "Amazon Echo/FireTV",
-	"68:54:fd": "Amazon",
-	"74:c2:46": "Amazon",
-	"50:dc:e7": "Amazon",
-	"24:6f:28": "Espressif (IoT)",
-	"7c:9e:bd": "Espressif (IoT)",
-	"c8:c9:a3": "Espressif (IoT)",
-	"50:c7:bf": "TP-Link",
-	"b0:be:76": "TP-Link",
-	"e8:94:f6": "TP-Link",
-	"00:50:56": "VMware",
+var (
+	ouiMu    sync.Mutex
+	ouiCache = map[string]string{}
+)
+
+func ouiCachePath() string {
+	return resolvePath("oui_cache.json")
+}
+
+func loadOUICache() {
+	ouiMu.Lock()
+	defer ouiMu.Unlock()
+	if len(ouiCache) > 0 {
+		return
+	}
+	if data, err := os.ReadFile(ouiCachePath()); err == nil {
+		_ = json.Unmarshal(data, &ouiCache)
+	}
+}
+
+func saveOUICache() {
+	ouiMu.Lock()
+	data, err := json.MarshalIndent(ouiCache, "", "  ")
+	ouiMu.Unlock()
+	if err == nil {
+		_ = os.WriteFile(ouiCachePath(), data, 0644)
+	}
 }
 
 func runDevicesAudit(localIP, knownPath string, save bool) DevicesAudit {
@@ -110,6 +109,7 @@ func runDevicesAudit(localIP, knownPath string, save bool) DevicesAudit {
 }
 
 func scanSubnetDevices(localIP string) []Device {
+	loadOUICache()
 	ip := net.ParseIP(localIP).To4()
 	prefix := fmt.Sprintf("%d.%d.%d.", ip[0], ip[1], ip[2])
 
@@ -134,7 +134,7 @@ func scanSubnetDevices(localIP string) []Device {
 
 	devices := getARPTable(prefix)
 
-	// Resolver hostname + sondeo ligero de servicios LAN para identificar qué es cada equipo
+	// Resolver hostname, fabricante OUI vía API (+ caché) y servicios LAN en paralelo
 	var probeWg sync.WaitGroup
 	for idx := range devices {
 		probeWg.Add(1)
@@ -145,10 +145,12 @@ func scanSubnetDevices(localIP string) []Device {
 				devices[i].Hostname = strings.TrimSuffix(names[0], ".")
 			}
 			cancel()
+			devices[i].Vendor = lookupVendor(devices[i].MAC, devices[i].IsRandom)
 			devices[i].Services = probeLANServices(devices[i].IP)
 		}(idx)
 	}
 	probeWg.Wait()
+	saveOUICache()
 
 	sort.Slice(devices, func(i, j int) bool {
 		return ipLastOctet(devices[i].IP) < ipLastOctet(devices[j].IP)
@@ -192,16 +194,66 @@ func probeLANServices(ip string) []string {
 	return found
 }
 
+func normalizeMAC(mac string) string {
+	clean := strings.ToLower(strings.TrimSpace(mac))
+	clean = strings.ReplaceAll(clean, "-", ":")
+	return clean
+}
+
+// lookupVendor consulta el fabricante dinámicamente por OUI (primeros 6 hex) usando
+// caché local + APIs públicas (maclookup.app y macvendors.com como respaldo).
 func lookupVendor(mac string, isRandom bool) string {
-	if len(mac) >= 8 {
-		if v, ok := ouiPrefixes[mac[:8]]; ok {
-			return v
-		}
-	}
 	if isRandom {
 		return "MAC aleatoria (Móvil/PC)"
 	}
+	norm := normalizeMAC(mac)
+	if len(norm) < 8 {
+		return "Desconocido"
+	}
+	oui := norm[:8] // ej. "94:b3:f7"
+
+	loadOUICache()
+	ouiMu.Lock()
+	cached, ok := ouiCache[oui]
+	ouiMu.Unlock()
+	if ok && cached != "" {
+		return cached
+	}
+
+	vendor := queryOUIAPI(oui)
+	if vendor != "" {
+		ouiMu.Lock()
+		ouiCache[oui] = vendor
+		ouiMu.Unlock()
+		return vendor
+	}
 	return "Desconocido"
+}
+
+func queryOUIAPI(oui string) string {
+	ouiHex := strings.ReplaceAll(oui, ":", "")
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
+
+	// 1. API maclookup.app (devuelve nombre de empresa en texto plano)
+	if resp, err := client.Get("https://api.maclookup.app/v2/macs/" + ouiHex + "/company/name"); err == nil {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		resp.Body.Close()
+		txt := strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusOK && txt != "" && !strings.EqualFold(txt, "*NO COMPANY*") && !strings.EqualFold(txt, "*PRIVATE*") {
+			return txt
+		}
+	}
+
+	// 2. Respaldo: macvendors.com
+	if resp, err := client.Get("https://api.macvendors.com/" + oui); err == nil {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		resp.Body.Close()
+		txt := strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusOK && txt != "" && !strings.Contains(strings.ToLower(txt), "not found") {
+			return txt
+		}
+	}
+	return ""
 }
 
 func isLocallyAdministeredMAC(mac string) bool {
@@ -261,8 +313,8 @@ func printDevicesAudit(a DevicesAudit) {
 		if name == "" {
 			name = d.Vendor
 		}
-		fmt.Printf("    %-14s | %-17s | %-24s | Servicios: %s %s\n",
-			d.IP, d.MAC, truncate(name, 24), svc, status)
+		fmt.Printf("    %-14s | %-17s | %-26s | Servicios: %s %s\n",
+			d.IP, d.MAC, truncate(name, 26), svc, status)
 	}
 	fmt.Printf("\n    Total activos: %d", len(a.Devices))
 	if a.HasKnownFile {

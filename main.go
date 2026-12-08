@@ -22,8 +22,28 @@ func main() {
 	jsonOut := flag.String("json-file", "", "Guardar reporte completo en archivo JSON (ej. -json-file audit.json)")
 	htmlOut := flag.String("html", "", "Guardar reporte visual en HTML (ej. -html report.html)")
 	setDNS := flag.String("set-dns", "", "Cambiar DNS de Wi-Fi en Windows (ej. '8.8.8.8,1.1.1.1' o 'auto')")
+	lookupMAC := flag.String("mac", "", "Consultar fabricante de una dirección MAC vía API OUI (ej. -mac 94:b3:f7:34:31:92)")
 	port := flag.Int("port", 0, "Puerto local para la GUI (0 = automático)")
 	flag.Parse()
+
+	if *lookupMAC != "" {
+		norm := normalizeMAC(*lookupMAC)
+		isRand := isLocallyAdministeredMAC(norm)
+		vendor := lookupVendor(norm, isRand)
+		saveOUICache()
+		if *jsonStdout {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(map[string]any{
+				"mac":       norm,
+				"vendor":    vendor,
+				"is_random": isRand,
+			})
+		} else {
+			fmt.Printf("MAC: %s | Fabricante: %s | MAC aleatoria: %v\n", norm, vendor, isRand)
+		}
+		return
+	}
 
 	knownPath := resolvePath(*knownFile)
 

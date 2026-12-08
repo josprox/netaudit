@@ -3,4 +3,5 @@
 report.html
 audit.json
 known_devices.json
+oui_cache.json
 .DS_Store

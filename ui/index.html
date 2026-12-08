@@ -303,7 +303,14 @@
     </div>
 
     <div class="card" style="margin-bottom:16px;">
-      <h2>🖥 Dispositivos Conectados e Intrusos (<span id="devCount">0</span>)</h2>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+        <h2 style="margin:0;">🖥 Dispositivos Conectados e Intrusos (<span id="devCount">0</span>)</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input class="label-input" id="macSearchInput" placeholder="Consultar MAC (ej. 94:b3:f7...)" style="width:210px;" />
+          <button onclick="lookupMAC()">🔍 Consultar MAC</button>
+          <span class="muted" id="macSearchResult"></span>
+        </div>
+      </div>
       <div style="overflow-x:auto;">
         <table>
           <thead>
@@ -470,6 +477,21 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mac, label })
       });
+    }
+
+    async function lookupMAC() {
+      const q = document.getElementById('macSearchInput').value.trim();
+      const out = document.getElementById('macSearchResult');
+      if (!q) return;
+      out.textContent = 'Consultando API...';
+      try {
+        const res = await fetch('/api/mac?q=' + encodeURIComponent(q));
+        if (!res.ok) throw new Error('MAC inválida');
+        const data = await res.json();
+        out.textContent = `${data.vendor}${data.is_random ? ' (MAC privada)' : ''}`;
+      } catch (e) {
+        out.textContent = 'Error: ' + e.message;
+      }
     }
 
     async function saveKnownDevices() {

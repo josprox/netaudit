@@ -74,6 +74,9 @@ Se abrirá una ventana de aplicación con el dashboard interactivo donde puedes:
 .\netaudit.exe -set-dns 8.8.8.8,1.1.1.1
 .\netaudit.exe -set-dns auto
 
+# Consultar fabricante de cualquier dirección MAC vía API OUI
+.\netaudit.exe -mac 94:b3:f7:34:31:92
+
 # Exportar reporte HTML o JSON a archivo
 .\netaudit.exe -cli -html report.html -json-file audit.json
 ```

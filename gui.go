@@ -122,6 +122,23 @@ func startGUI(port int, knownPath string) {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	mux.HandleFunc("/api/mac", func(w http.ResponseWriter, r *http.Request) {
+		q := normalizeMAC(r.URL.Query().Get("q"))
+		if len(q) < 8 {
+			http.Error(w, "MAC inválida", http.StatusBadRequest)
+			return
+		}
+		isRand := isLocallyAdministeredMAC(q)
+		vendor := lookupVendor(q, isRand)
+		saveOUICache()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"mac":       q,
+			"vendor":    vendor,
+			"is_random": isRand,
+		})
+	})
+
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
