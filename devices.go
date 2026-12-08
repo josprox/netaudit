@@ -118,7 +118,7 @@ func scanSubnetDevices(localIP string) []Device {
 
 	// Barrido híbrido: ping + TCP knock en puertos comunes para despertar celulares/TVs
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 64)
+	sem := make(chan struct{}, 32)
 	for i := 1; i <= 254; i++ {
 		target := prefix + strconv.Itoa(i)
 		wg.Add(1)
@@ -126,7 +126,9 @@ func scanSubnetDevices(localIP string) []Device {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			_ = exec.Command("ping", "-n", "1", "-w", "250", t).Run()
+			cmd := exec.Command("ping", "-n", "1", "-w", "250", t)
+			hideChildWindow(cmd)
+			_ = cmd.Run()
 			conn, err := net.DialTimeout("tcp", net.JoinHostPort(t, "62078"), 150*time.Millisecond)
 			if err == nil {
 				conn.Close()
